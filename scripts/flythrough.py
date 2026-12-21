@@ -9,6 +9,10 @@ ply_path, outdir = argv[0], argv[1]
 n_frames, W, H = int(argv[2]), int(argv[3]), int(argv[4])
 samples, fstop = int(argv[5]), float(argv[6])
 save_blend = argv[7] if len(argv) > 7 else ""
+point_radius = float(argv[8]) if len(argv) > 8 else 0.0075
+emission = float(argv[9]) if len(argv) > 9 else 1.6
+path_mode = argv[10] if len(argv) > 10 else "orbit"  # orbit | through
+still_t = float(argv[11]) if len(argv) > 11 else 0.0  # for 1-frame stills
 
 bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete()
 
@@ -24,7 +28,7 @@ verts, cols = [], []
 for i in range(n):
     x, y, z = struct.unpack_from("<fff", raw, i*15)
     r, g, b = raw[i*15+12], raw[i*15+13], raw[i*15+14]
-    verts.append((x, y, z)); cols.append((r/255, g/255, b/255, 1.0))
+    verts.append((x, y, z)); cols.append(((r/255)**2.2, (g/255)**2.2, (b/255)**2.2, 1.0))  # PLY colours are sRGB; attribute is linear
 print(f"points: {n}")
 
 mesh = bpy.data.meshes.new("cloud")
@@ -41,7 +45,7 @@ gn.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeome
 gn.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
 gin = gn.nodes.new("NodeGroupInput"); gout = gn.nodes.new("NodeGroupOutput")
 mtp = gn.nodes.new("GeometryNodeMeshToPoints")
-mtp.inputs["Radius"].default_value = 0.0075
+mtp.inputs["Radius"].default_value = point_radius
 setmat = gn.nodes.new("GeometryNodeSetMaterial")
 gn.links.new(gin.outputs[0], mtp.inputs["Mesh"])
 gn.links.new(mtp.outputs["Points"], setmat.inputs["Geometry"])
@@ -52,7 +56,7 @@ nt = mat.node_tree
 nt.nodes.clear()
 out = nt.nodes.new("ShaderNodeOutputMaterial")
 emit = nt.nodes.new("ShaderNodeEmission")
-emit.inputs["Strength"].default_value = 1.6
+emit.inputs["Strength"].default_value = emission
 vc = nt.nodes.new("ShaderNodeVertexColor"); vc.layer_name = "Col"
 nt.links.new(vc.outputs["Color"], emit.inputs["Color"])
 nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
@@ -65,7 +69,7 @@ bg.inputs[0].default_value = (0.008, 0.01, 0.03, 1); bg.inputs[1].default_value 
 
 sc = bpy.context.scene
 sc.render.engine = 'CYCLES'; sc.cycles.samples = samples
-sc.cycles.device = 'CPU'; sc.cycles.use_denoising = True
+sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False  # points: denoiser smears them
 sc.render.resolution_x = W; sc.render.resolution_y = H
 sc.render.resolution_percentage = 100
 sc.render.image_settings.file_format = 'PNG'
@@ -78,8 +82,8 @@ sc.collection.objects.link(cam); sc.camera = cam
 cam_data.lens = 43.0; cam_data.sensor_width = 36.0; cam_data.sensor_height = 24.0
 cam_data.dof.use_dof = True; cam_data.dof.aperture_fstop = fstop
 
-# camera path: wide orbit -> push toward cat/butterfly -> orbit out
-def cam_pose(t):
+# camera paths
+def cam_pose_orbit(t):
     az = math.radians(15 + 185*t)
     r = 5.0 - 2.6*math.sin(math.pi*min(t*1.15, 1.0))
     z = 2.3 - 0.9*math.sin(math.pi*t) + 0.2*t
@@ -87,9 +91,33 @@ def cam_pose(t):
     pos = Vector((target.x + r*math.cos(az), r*math.sin(az), z))
     return pos, target
 
+# Fly THROUGH the scene: wide in the garden -> dolly in -> pass close
+# alongside the butterfly/cat -> continue past -> look back at the subject.
+# Waypoints stay in free space (above the patio points, clear of the cat).
+THROUGH_POS = [(4.4, 4.8, 2.6), (2.9, 3.4, 2.1), (1.9, 2.2, 1.75),
+               (2.15, 1.05, 1.62), (1.75, -0.55, 1.55), (0.55, -1.75, 1.75),
+               (-1.35, -1.95, 2.05), (-2.6, -1.2, 2.3)]
+THROUGH_TGT = [(0.25, 0, 0.95), (0.3, 0, 1.0), (0.55, 0, 1.15),
+               (1.05, 0.02, 1.45), (0.75, 0, 1.25), (0.35, 0, 1.05),
+               (0.3, 0, 1.0), (0.3, 0, 1.0)]
+
+def catmull_rom(points, t):
+    pts = [Vector(points[0])] + [Vector(p) for p in points] + [Vector(points[-1])]
+    n = len(points) - 1
+    u = min(max(t, 0.0), 1.0) * n
+    i = min(int(u), n - 1); f = u - i
+    p0, p1, p2, p3 = pts[i], pts[i+1], pts[i+2], pts[i+3]
+    return 0.5*((2*p1) + (-p0+p2)*f + (2*p0-5*p1+4*p2-p3)*f*f
+                + (-p0+3*p1-3*p2+p3)*f*f*f)
+
+def cam_pose(t):
+    if path_mode == "through":
+        return catmull_rom(THROUGH_POS, t), catmull_rom(THROUGH_TGT, t)
+    return cam_pose_orbit(t)
+
 os.makedirs(outdir, exist_ok=True)
 for fr in range(1, n_frames+1):
-    t = 0.0 if n_frames == 1 else (fr-1)/(n_frames-1)
+    t = still_t if n_frames == 1 else (fr-1)/(n_frames-1)
     # ease in/out
     te = t*t*(3-2*t)
     pos, target = cam_pose(te)
@@ -102,13 +130,13 @@ for fr in range(1, n_frames+1):
     print(f"FRAME {fr}/{n_frames}", flush=True)
 if save_blend:
     # store animation as keyframes for exploration
-    for fr in range(1, 193, 8):
-        t = (fr-1)/191; te = t*t*(3-2*t)
+    for fr in range(1, n_frames+1, 8):
+        t = (fr-1)/max(n_frames-1,1); te = t*t*(3-2*t)
         pos, target = cam_pose(te)
         cam.location = pos
         cam.rotation_euler = (target-pos).to_track_quat('-Z', 'Y').to_euler()
         cam.keyframe_insert("location", frame=fr)
         cam.keyframe_insert("rotation_euler", frame=fr)
-    sc.frame_start, sc.frame_end = 1, 192
+    sc.frame_start, sc.frame_end = 1, n_frames
     bpy.ops.wm.save_as_mainfile(filepath=save_blend)
 print("FLYTHROUGH DONE")

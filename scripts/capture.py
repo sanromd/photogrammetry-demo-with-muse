@@ -10,6 +10,7 @@ fstop = float(argv[0]); outdir = argv[1]; count = int(argv[2])
 W = int(argv[3]); H = int(argv[4])
 samples = int(argv[5]) if len(argv) > 5 else 16
 save_blend = argv[6] if len(argv) > 6 else ""
+mode = argv[7] if len(argv) > 7 else "orbit"  # orbit | hd
 
 head, bfly = S.build()
 os.makedirs(outdir, exist_ok=True)
@@ -18,7 +19,12 @@ sc = bpy.context.scene
 sc.render.engine = 'CYCLES'
 sc.cycles.samples = samples
 sc.cycles.device = 'CPU'
-sc.cycles.use_denoising = True
+sc.cycles.use_denoising = (mode != "hd")
+if mode == "hd":  # denoiser costs ~15 s/photo at HD; 4 samples + patch MVS is fine
+    sc.cycles.max_bounces = 3; sc.cycles.diffuse_bounces = 2
+    sc.cycles.glossy_bounces = 2; sc.cycles.transparent_max_bounces = 2
+    sc.cycles.caustics_reflective = False; sc.cycles.caustics_refractive = False
+    sc.render.use_persistent_data = True
 sc.render.resolution_x = W; sc.render.resolution_y = H
 sc.render.resolution_percentage = 100
 sc.render.image_settings.file_format = 'PNG'
@@ -36,24 +42,51 @@ cam_data.dof.aperture_fstop = fstop
 target = Vector((0.25, 0, 0.95))       # cat/butterfly action center
 focus_point = Vector((0.35, 0, 1.05))  # focus on cat
 poses = []
-for i in range(count):
-    az = 2*math.pi*i/count + 0.35*math.sin(i*2.7)
-    # two interleaved rings: near/low and far/high, plus some top-ish views
-    ring = i % 3
-    if ring == 0:   r, z = 3.1, 1.15 + 0.35*math.sin(i*1.3)
-    elif ring == 1: r, z = 3.9, 1.9 + 0.4*math.cos(i*0.9)
-    else:           r, z = 4.5, 2.7
+def hd_positions(count):
+    """Three front-hemisphere rings (wall is at -Y, fences at +-X, so a full
+    orbit puts cameras behind them -- those views never registered).
+    Wide garden ring + mid ring + close subject ring for cat/butterfly detail."""
+    rings = [  # (fraction, radius range, z range, azimuth span deg)
+        (1/3, (3.7, 4.4), (1.7, 2.8), (-35, 215)),
+        (1/3, (2.7, 3.1), (1.25, 2.0), (-25, 205)),
+        (1/3, (2.0, 2.35), (1.05, 1.95), (-15, 195)),
+    ]
+    out = []
+    for frac, (r0, r1), (z0, z1), (a0, a1) in rings:
+        n = max(1, round(count * frac))
+        for j in range(n):
+            u = j / max(n - 1, 1)
+            az = math.radians(a0 + (a1 - a0) * u + 4 * math.sin(j * 2.3))
+            r = r0 + (r1 - r0) * (0.5 + 0.5 * math.sin(j * 1.7))
+            z = z0 + (z1 - z0) * (0.5 + 0.5 * math.cos(j * 1.3))
+            out.append((az, r, z))
+    return out[:count] if len(out) >= count else out
+
+positions = hd_positions(count) if mode == "hd" else None
+n_shots = len(positions) if positions else count
+for i in range(n_shots):
+    if positions:
+        az, r, z = positions[i]
+    else:
+        az = 2*math.pi*i/count + 0.35*math.sin(i*2.7)
+        ring = i % 3
+        if ring == 0:   r, z = 3.1, 1.15 + 0.35*math.sin(i*1.3)
+        elif ring == 1: r, z = 3.9, 1.9 + 0.4*math.cos(i*0.9)
+        else:           r, z = 4.5, 2.7
     pos = Vector((target.x + r*math.cos(az), target.y + r*math.sin(az), z))
     cam.location = pos
     direction = target - pos
     cam.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
     cam_data.dof.focus_distance = (focus_point - pos).length
     sc.render.filepath = os.path.join(outdir, f"photo_{i:03d}.png")
-    bpy.ops.render.render(write_still=True)
+    if os.path.exists(sc.render.filepath) and os.environ.get("RESUME"):
+        print(f"SKIP existing {i+1}/{n_shots}", flush=True)
+    else:
+        bpy.ops.render.render(write_still=True)
     poses.append({"file": f"photo_{i:03d}.png", "location": list(pos),
                   "rotation_euler": list(cam.rotation_euler),
                   "focus_distance": cam_data.dof.focus_distance})
-    print(f"RENDERED {i+1}/{count} f/{fstop}", flush=True)
+    print(f"RENDERED {i+1}/{n_shots} f/{fstop}", flush=True)
 
 with open(os.path.join(outdir, "poses.json"), "w") as f:
     json.dump({"focal_mm": 43, "sensor_width_mm": 36, "fstop": fstop,

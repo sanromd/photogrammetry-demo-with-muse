@@ -113,3 +113,73 @@ ffmpeg -framerate 24 -i frames/frame_%04d.png \
 - The scene is stylized-procedural; the "talent" is a capsule cat.
 - Alignment to world coordinates uses ground-truth camera positions
   (similarity transform only); geometry itself is purely from the photos.
+
+## HD upgrade: defined cat + butterfly, fly-through video
+
+Damian asked for high definition, a *defined* cat and butterfly, and a
+camera that flies **through** the scene. The lever is not millions of
+photos — Mullins used hundreds of photos — it is millions of *points* and
+views close enough that the subject fills the frame.
+
+What changed:
+
+- **Capture**: 72 photos at 1920×1440, f/8, 43 mm, in three
+  front-hemisphere rings (wide garden / mid / close subject at ~2 m).
+  The original full orbit put cameras behind the wall/fence; those views
+  never registered. Now **70/72 register** (was 31/36).
+- **SfM**: 663,686 SIFT keypoints (9,218/photo, was 2,116), 221,327 inlier
+  matches over 645 capture-design pairs (exhaustive matching at this
+  feature count OOM-killed / was prohibitively slow on CPU; pairs are
+  ring neighbours + same-azimuth cross-ring views, chosen from the capture
+  design, not ground-truth geometry). Sparse cloud **35,346 points**
+  (was 6,515), mean camera-position error vs ground truth **0.0029 m**.
+- **Densification**: plane-sweep MVS upgraded with patch cost (5×5),
+  coarse-to-fine depth refinement, all 70 views as references:
+  **1,833,599 raw dense points** (was 25,928). Raw dense is noisy — flat
+  sky and smooth surfaces get false depths — so the video cloud is a
+  merge of the accurate sparse cloud (24,595 pts after filtering) with
+  dense points that survive sky-colour removal, voxel support ≥6 views
+  and outlier filtering (44,563 pts): **69,158 points** total, in which
+  the cat's ears, head, legs and curved tail and the butterfly at its
+  paws are clearly readable.
+- **Video**: `output/cat_butterfly_flythrough_hd.mp4` — **1920×1080,
+  24 fps, 240 frames, 10 s**, 43 mm f/2. The camera starts wide in the
+  garden, dollies through the scene, passes close alongside the
+  butterfly and cat head, continues past, and ends looking back at the
+  cat from behind. Point radius 0.0045 m, sRGB→linear colour correction.
+
+![HD point cloud still](results/pointcloud_still_hd.png)
+![HD close pass](results/pointcloud_close_hd.png)
+![HD capture contact sheet](results/contact_sheet_hd.png)
+
+Re-run:
+
+```bash
+blender -b --python scripts/capture.py -- 8 photos/f8_hd 72 1920 1440 4 "" hd
+PEAK_THRESHOLD=0.004 MATCH=pairs MATCH_THREADS=2 \
+  python scripts/sfm.py photos/f8_hd colmap/f8_hd
+DS=2 PLANES=80 REFINE_PLANES=9 PATCH=5 GRAD_MIN=0 COST_MAX=7 MARGIN=0.7 \
+  STEP=2 REF_STRIDE=1 NEIGH=6 \
+  python scripts/mvs.py colmap/f8_hd photos/f8_hd colmap/f8_hd/points_dense.ply
+python scripts/align_cloud.py colmap/f8_hd photos/f8_hd \
+    colmap/f8_hd/points_dense.ply colmap/f8_hd/points_dense_aligned.ply
+python scripts/align_cloud.py colmap/f8_hd photos/f8_hd \
+    colmap/f8_hd/points_sparse.ply colmap/f8_hd/points_sparse_aligned.ply
+python scripts/merge_filter.py colmap/f8_hd/points_sparse_aligned.ply \
+    /tmp/sparse_video.ply 0.006 4.8 1
+python scripts/merge_filter.py colmap/f8_hd/points_dense_aligned.ply \
+    /tmp/dense_strict.ply 0.02 4.8 6
+# concatenate the two PLYs -> colmap/f8_hd/points_video_hd.ply (69,158 pts)
+blender -b --python scripts/flythrough.py -- \
+    colmap/f8_hd/points_video_hd.ply frames_hd 240 1920 1080 2 2 \
+    output/cat_butterfly_pointcloud_hd.blend 0.0045 1.6 through
+ffmpeg -framerate 24 -i frames_hd/frame_%04d.png \
+    -c:v libx264 -pix_fmt yuv420p -crf 24 output/cat_butterfly_flythrough_hd.mp4
+```
+
+Honest limits: 1.83M raw dense points but only ~69k survive consistency
+filtering at a quality where the subject reads — the CPU plane-sweep is
+the bottleneck, not photo count. Mullins' tens of millions of *clean*
+points come from Metashape-grade MVS on a GPU. Next lever would be a
+better MVS (colour+gradient cost, geometric-consistency fusion) or
+COLMAP PatchMatch on a GPU machine.

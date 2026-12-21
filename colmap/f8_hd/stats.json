@@ -1,0 +1,18 @@
+{
+ "photos": 72,
+ "keypoints": 663686,
+ "keypoints_per_image": 9217.9,
+ "verified_pairs": 645,
+ "inlier_matches": 221327,
+ "registered": 70,
+ "points3d_sparse": 35346,
+ "mean_reprojection_error_px": 1.112106808801958,
+ "mean_track_length": 3.246421094324676,
+ "points3d_dense_planesweep": 1833599,
+ "capture": "72 photos 1920x1440 f/8 43mm, 3 front-hemisphere rings (wide/mid/close subject)",
+ "camera_position_error_mean_m": 0.0029,
+ "camera_position_error_max_m": 0.0099,
+ "points3d_dense_planesweep_raw": 1833599,
+ "points_video_merged_sparse_plus_dense_filtered": 69158,
+ "video": "1920x1080 24fps 240 frames 10s fly-through"
+}

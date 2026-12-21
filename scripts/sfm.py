@@ -7,30 +7,69 @@ photos, work = sys.argv[1], sys.argv[2]
 dense = "--dense" in sys.argv
 os.makedirs(work, exist_ok=True)
 db = os.path.join(work, "database.db")
-if os.path.exists(db):
+reuse = os.environ.get("REUSE_DB") and os.path.exists(db)
+if os.path.exists(db) and not reuse:
     os.remove(db)
 
-# Known intrinsics: 43mm on 36mm sensor, 800x600 -> fx = 43/36*800
+# Known intrinsics from poses.json: 43mm on 36mm sensor -> fx = 43/36*W
+meta = json.load(open(os.path.join(photos, "poses.json")))
+W, H = meta["resolution"]
+fx = meta["focal_mm"] / meta["sensor_width_mm"] * W
 reader = pycolmap.ImageReaderOptions()
 reader.camera_model = "PINHOLE"
-reader.camera_params = "955.6,955.6,400,300"
+reader.camera_params = f"{fx},{fx},{W/2},{H/2}"
 extract_opts = pycolmap.FeatureExtractionOptions()
-extract_opts.max_image_size = 1600
-extract_opts.sift.peak_threshold = 0.003
-print("extracting SIFT...", flush=True)
-pycolmap.extract_features(db, photos, camera_mode=pycolmap.CameraMode.SINGLE,
-                          reader_options=reader, extraction_options=extract_opts,
-                          device=pycolmap.Device.cpu)
+extract_opts.max_image_size = max(W, H) + 200
+extract_opts.sift.peak_threshold = float(os.environ.get("PEAK_THRESHOLD", "0.003"))
+extract_opts.sift.max_num_features = int(os.environ.get("MAX_FEATURES", "8192"))
+if reuse:
+    print("reusing existing database (features already extracted)", flush=True)
+else:
+    print("extracting SIFT...", flush=True)
+    pycolmap.extract_features(db, photos, camera_mode=pycolmap.CameraMode.SINGLE,
+                              reader_options=reader, extraction_options=extract_opts,
+                              device=pycolmap.Device.cpu)
 
 database = pycolmap.Database.open(db)
 images = database.read_all_images()
 n_kp = sum(len(database.read_keypoints(im.image_id)) for im in images)
 print(f"images={len(images)} keypoints={n_kp}", flush=True)
 
-print("matching exhaustive...", flush=True)
 match_opts = pycolmap.FeatureMatchingOptions()
-match_opts.guided_matching = True
-pycolmap.match_exhaustive(db, matching_options=match_opts, device=pycolmap.Device.cpu)
+match_opts.guided_matching = os.environ.get("GUIDED", "1") == "1"
+# HD feature counts OOM-killed matching with default thread count (each
+# matcher thread caches descriptors); cap threads.
+match_opts.num_threads = int(os.environ.get("MATCH_THREADS", "2"))
+if os.environ.get("MATCH") == "pairs":
+    # Capture-design pair selection (no ground-truth geometry): neighbours
+    # within each 24-view ring plus same-azimuth views in the other rings.
+    # Exhaustive matching at HD feature counts is prohibitively slow/memory
+    # hungry on CPU; these are the pairs with real overlap anyway.
+    names = sorted(p["file"] for p in meta["poses"])
+    n = len(names); ring = n // 3
+    pairs = set()
+    for i in range(n):
+        for d in (1, 2, 3, 4, 6, 8):
+            j = (i // ring) * ring + (i + d) % ring
+            pairs.add(tuple(sorted((i, j))))
+        for base in (ring, 2 * ring):
+            for d in (-1, 0, 1):
+                j = (i + base + d) % n
+                if j != i:
+                    pairs.add(tuple(sorted((i, j))))
+    pair_file = os.path.join(work, "pairs.txt")
+    with open(pair_file, "w") as f:
+        for i, j in sorted(pairs):
+            f.write(f"{names[i]} {names[j]}\n")
+    print(f"matching {len(pairs)} capture-design pairs...", flush=True)
+    pair_opts = pycolmap.ImportedPairingOptions()
+    pair_opts.match_list_path = pair_file
+    pycolmap.match_image_pairs(db, matching_options=match_opts,
+                               pairing_options=pair_opts,
+                               device=pycolmap.Device.cpu)
+else:
+    print("matching exhaustive...", flush=True)
+    pycolmap.match_exhaustive(db, matching_options=match_opts, device=pycolmap.Device.cpu)
 database = pycolmap.Database.open(db)
 n_matches = database.num_inlier_matches()
 n_pairs = database.num_verified_image_pairs()
