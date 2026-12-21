@@ -194,8 +194,8 @@ optional PyTorch + gsplat 3D Gaussian Splatting path for comparison
 (continuous/photoreal vs the discrete-point Mullins look).
 
 ```bash
-micromamba create -f environment.yml
-micromamba activate photogrammetry-demo
+CONDA_OVERRIDE_CUDA=13.5 micromamba create -f environment.yml  # see note in environment.yml
+micromamba activate photogrammetry-demo-muse
 python scripts/run_cuda.py --quality ultra   # 120 photos, 2560x1920
 python scripts/run_3dgs.py --quality ultra --gsplat-dir ./gsplat
 ```

@@ -1,60 +1,35 @@
 # Photogrammetry demo — CUDA environment (RTX 4090 / any NVIDIA GPU, linux-64)
 #
-#   micromamba create -f environment.yml
-#   micromamba activate photogrammetry-demo
+#   CONDA_OVERRIDE_CUDA=13.5 micromamba env create -f environment.yml
+#   micromamba activate photogrammetry-demo-muse
 #
 # Notes
 # -----
-# * conda-forge ships CUDA builds of COLMAP and pycolmap for linux-64
-#   (build strings like "cuda_129..." / "cuda_134..."). The build-string
-#   glob below forces the CUDA 12.9 variant: it supports Ada (RTX 4090,
-#   sm_89) and needs a less bleeding-edge driver than the CUDA 13.x
-#   variants. Only the NVIDIA *driver* is required on the host; the CUDA
-#   runtime is bundled by conda-forge. If the solver cannot find a
-#   cuda_129 build for your platform, relax the glob to "*cuda*".
-# * Do NOT replace pycolmap with the PyPI wheel: the official PyPI wheels
-#   are built without CUDA support (CPU only), so PatchMatch stereo would
-#   fail. The conda-forge pycolmap below is the CUDA build.
-# * Blender is NOT in conda-forge (no `blender` executable package), so it
-#   is deliberately not listed here. Install Blender 4.2 LTS or newer
-#   separately (https://www.blender.org/download/) and either put
-#   `blender` on PATH or pass --blender /path/to/blender to run_cuda.py.
-name: photogrammetry-demo
+# * micromamba 2.10 reads `__cuda` from /usr/local/cuda/version.json (the
+#   installed CUDA toolkit, 13.0.3 on this host) before falling back to
+#   nvidia-smi, so it reports __cuda=13.0 even though the driver
+#   (620.70.06) supports CUDA 13.5. The cuda_134 builds require
+#   __cuda >=13.4, so pass CONDA_OVERRIDE_CUDA=13.5 when creating the env
+#   (or use cuda_129 builds if you cannot set the override).
+# * Install Blender 4.2 LTS or newer separately (https://www.blender.org/download/) and either put `blender` on PATH or pass --blender /path/to/blender to run_cuda.py.
+#
+name: photogrammetry-demo-muse
 channels:
   - conda-forge
 dependencies:
-  - python=3.12
-  # CUDA builds, pinned to the 4.2 series used to develop this demo.
-  - colmap=4.2.*=cuda_129*
-  - pycolmap=4.2.*=cuda_129*
-  - numpy>=1.26,<3
-  - scipy>=1.11
-  - pillow>=10
-  - opencv>=4.8
-  - ffmpeg>=6
-  # --- Optional 3D Gaussian Splatting path (scripts/run_3dgs.py) ---
-  # PyTorch is installed with pip from the official CUDA 13.2 wheel
-  # index (see pip section below), per Damian's preference. The pip
-  # wheel bundles its own CUDA 13.2 runtime; it coexists with the
-  # conda-forge COLMAP CUDA 12.9 runtime above because they are
-  # separate processes/libraries -- the host driver just needs to be
-  # new enough for CUDA 13.2 (driver 580+; check nvidia-smi).
-  # gsplat JIT-compiles its CUDA kernels on first import, so it needs
-  # nvcc + CUDA headers matching torch's CUDA major version (13), which
-  # the PyTorch wheel alone does not ship. Hence cuda-toolkit 13.x.
-  - cuda-toolkit=13.*
+  - python
+  - cuda-toolkit=13.4
+  - colmap=*=cuda_134*
+  - pycolmap=*=cuda_134*
+  - numpy
+  - scipy
+  - pillow
+  - opencv
+  - ffmpeg
+  - packaging   # imported by gsplat's CUDA JIT loader, not declared by the wheel
   - pip
   - pip:
-      # Official PyTorch CUDA 13.2 wheels. Do not install torch
-      # from plain PyPI here: you would get whatever CUDA variant PyPI
-      # defaults to, not necessarily 13.x.
-      - --extra-index-url https://download.pytorch.org/whl/cu132
+      - --extra-index-url https://download.pytorch.org/whl/cu134
       - torch
       - torchvision
-      # 3DGS rasterizer/trainer library. If this pip step ever breaks
-      # env creation, delete the pip section: the PatchMatch pipeline
-      # (scripts/run_cuda.py) does not need it, and you can install
-      # torch/gsplat later inside the activated env with:
-      #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu132
-      #   pip install gsplat
       - gsplat

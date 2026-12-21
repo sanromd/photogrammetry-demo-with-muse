@@ -4,8 +4,8 @@
 Designed for a machine with an NVIDIA GPU (developed for an RTX 4090) and
 the micromamba environment in ../environment.yml:
 
-    micromamba create -f environment.yml
-    micromamba activate photogrammetry-demo
+    CONDA_OVERRIDE_CUDA=13.5 micromamba create -f environment.yml
+    micromamba activate photogrammetry-demo-muse
     python scripts/run_cuda.py --quality ultra
 
 Stages: Blender capture (Cycles GPU) -> COLMAP GPU SIFT extraction +
@@ -190,7 +190,7 @@ def preflight(args):
             "This COLMAP build does not report CUDA support "
             f"(version output: {first!r}). PatchMatch stereo requires a "
             "CUDA build. Recreate the env from environment.yml (it pins "
-            "the conda-forge cuda_129 build), or pass --allow-cpu-colmap "
+            "the conda-forge cuda_134 build), or pass --allow-cpu-colmap "
             "to proceed anyway (dense stage will then fail).")
     for tool, hint in [(args.blender, "install Blender 4.2+ separately "
                         "(not in conda-forge) or pass --blender PATH"),
@@ -402,9 +402,10 @@ def main():
             cmd += opt(args.colmap, "patch_match_stereo",
                        "PatchMatchStereo.max_image_size",
                        cfg["dense_max_image_size"])
-            # 4090 has 24 GB; COLMAP's cache defaults are conservative.
+            # cache_size is a host-RAM cache in GB (not VRAM); 16 suits a
+            # 32 GB machine. PatchMatch itself peaks at ~2.6 GB VRAM at 2560.
             cmd += opt(args.colmap, "patch_match_stereo",
-                       "PatchMatchStereo.cache_size", 32)
+                       "PatchMatchStereo.cache_size", 16)
             run(cmd, dry_run=args.dry_run)
             cmd = [args.colmap, "stereo_fusion",
                    "--workspace_path", dense_dir,
@@ -414,7 +415,7 @@ def main():
                        "StereoFusion.max_image_size",
                        cfg["dense_max_image_size"])
             cmd += opt(args.colmap, "stereo_fusion",
-                       "StereoFusion.cache_size", 32)
+                       "StereoFusion.cache_size", 16)
             # Require agreement across >=3 views: cleaner cloud, still dense.
             cmd += opt(args.colmap, "stereo_fusion",
                        "StereoFusion.min_num_pixels", 3)

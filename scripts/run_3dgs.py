@@ -37,6 +37,7 @@ colors/viewmats/Ks) is the gsplat >= 1.0 API.
 import argparse
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -56,6 +57,22 @@ THROUGH_TGT = [(0.25, 0, 0.95), (0.3, 0, 1.0), (0.55, 0, 1.15),
 
 def log(msg):
     print(f"[run_3dgs] {msg}", flush=True)
+
+
+def ensure_cuda_build_env():
+    """Point gsplat's JIT build at the env's CUDA toolkit.
+
+    conda-forge CUDA keeps its headers under $PREFIX/targets/<arch>/include.
+    nvcc finds them, but torch.utils.cpp_extension only adds
+    $CUDA_HOME/include for the host (g++) compiles, which then fail with
+    "cuda_runtime.h: No such file or directory". Inherited by subprocesses.
+    """
+    prefix = Path(sys.prefix)
+    inc = prefix / "targets" / "x86_64-linux" / "include"
+    os.environ.setdefault("CUDA_HOME", str(prefix))
+    if inc.is_dir() and str(inc) not in os.environ.get("CPATH", "").split(":"):
+        os.environ["CPATH"] = ":".join(
+            filter(None, [str(inc), os.environ.get("CPATH")]))
 
 
 def run(cmd, dry_run=False):
@@ -276,6 +293,7 @@ def main():
                     help="render from the newest PLY of a previous run")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    ensure_cuda_build_env()
 
     tag = f"cuda_{args.quality}"
     photos_dir = ROOT / "photos" / tag

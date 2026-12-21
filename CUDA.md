@@ -11,8 +11,8 @@ and Cycles GPU rendering — and, with PyTorch, 3D Gaussian Splatting.
 
 ```bash
 # 1. Environment (COLMAP + pycolmap CUDA builds, torch CUDA, gsplat)
-micromamba create -f environment.yml
-micromamba activate photogrammetry-demo
+CONDA_OVERRIDE_CUDA=13.5 micromamba create -f environment.yml  # see note in environment.yml
+micromamba activate photogrammetry-demo-muse
 
 # 2. Blender is separate (no conda-forge package): install 4.2 LTS+
 #    from blender.org and put `blender` on PATH, or pass --blender PATH.
@@ -42,25 +42,28 @@ Verified December 2026:
 
 - **conda-forge ships CUDA builds of COLMAP and pycolmap** for linux-64
   (e.g. `colmap-4.2.1-cuda_129...`, also `cuda_134...` variants).
-  `environment.yml` pins the CUDA 12.9 variant: it supports Ada
-  (RTX 4090, sm_89) and needs a less bleeding-edge driver than the
-  CUDA 13.x variants. Only the NVIDIA **driver** must come from the
-  host; conda-forge bundles the CUDA runtime.
+  `environment.yml` pins the CUDA 13.4 variant (`cuda_134`), which
+  supports Ada (RTX 4090, sm_89). These builds require
+  `__cuda >= 13.4`; micromamba may under-detect it from a system
+  toolkit in `/usr/local/cuda`, hence `CONDA_OVERRIDE_CUDA=13.5` when
+  creating the env (see the note in `environment.yml`). Only the
+  NVIDIA **driver** must come from the host; conda-forge bundles the
+  CUDA runtime.
 - **Do not use the PyPI pycolmap wheel**: the official wheels are built
   without CUDA, so PatchMatch would fail. (Unofficial CUDA wheels
   exist, e.g. `pycolmap-cuda12`, but conda-forge keeps everything in
   one solver.)
 - **PyTorch via pip, CUDA 13.x** (Damian's preference): the env's pip
   section installs `torch`/`torchvision` from the official
-  `https://download.pytorch.org/whl/cu132` index. The wheel bundles its CUDA
-  13.0 runtime and coexists with COLMAP's conda-forge CUDA 12.9
-  runtime — separate processes, one host driver, which must be new
-  enough for CUDA 13.2 (driver 580+). Verify with
+  `https://download.pytorch.org/whl/cu134` index. The wheel bundles its
+  CUDA 13.4 runtime, matching COLMAP's conda-forge CUDA 13.4 runtime and
+  the env's `cuda-toolkit=13.4`. The host driver must support CUDA
+  ≥ 13.4. Verify with
   `python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"`
-  — expect a `+cu132` version, `13.2`, `True`.
+  — expect a `+cu134` version, `13.4`, `True`.
 - **gsplat** (pip) JIT-compiles its CUDA kernels on first import, so
   it needs `nvcc` + CUDA headers matching torch's CUDA major version
-  — hence `cuda-toolkit=13.*` in the env. The PyTorch wheel alone
+  — hence `cuda-toolkit=13.4` in the env. The PyTorch wheel alone
   does not ship a compiler.
 - **Blender** has no conda-forge executable package; install it
   separately. `capture.py`/`flythrough.py` honour
@@ -92,7 +95,7 @@ Alternative 3DGS route if gsplat's trainer misbehaves: Nerfstudio's
 torch/CUDA combos; expect some version friction in this env, which is
 why the direct gsplat trainer is the primary path here.
 
-## Expected gains on a 4090 (24 GB) — estimates, not measurements
+## Expected gains on a 4090 — estimates, not measurements
 
 - Capture: 120 photos at 2560×1920, 32 Cycles samples — minutes on
   OptiX vs ~10 s/photo at 800×600 on the 4-core CPU.
@@ -107,13 +110,39 @@ why the direct gsplat trainer is the primary path here.
 - Fly-through render at 1080p: point/splat rasterization is cheap;
   Cycles GPU makes it a non-issue either way.
 
-VRAM: 24 GB is comfortable. PatchMatch memory scales with image size;
-if you raise `--photos`/resolution further and hit OOM, lower
-`dense_max_image_size` in `PRESETS` in `scripts/run_cuda.py`
-(e.g. 2560 → 1920) — depth maps at 1920 wide are already dense.
+Memory: the RTX 4090 **Laptop** GPU has 16 GB of VRAM (the desktop
+card has 24 GB); either is enough. Measured on the Laptop GPU with
+COLMAP 4.2.1 at the `ultra` setting (2560×1920, one reference view,
+20 source views, synthetic images; December 2026):
 
-Driver: use a driver new enough for CUDA 13.2 (check the "CUDA
-Version" field in `nvidia-smi`; it must be ≥ 13.0, driver 580+).
+| PatchMatch pass        | Peak VRAM | Host RSS | Wall time |
+|------------------------|-----------|----------|-----------|
+| Photometric            | 2.3 GB    | 0.9 GB   | 20 s      |
+| Geometric consistency  | 2.6 GB    | 4.4 GB   | 19 s      |
+
+PatchMatch processes one reference view at a time, so peak VRAM does
+not grow with `--photos`; it scales roughly with image area × number
+of source views. Single runs, so treat the numbers as ±10 %.
+At 120 views that is roughly 40 min of PatchMatch (extrapolated
+linearly, not measured end to end).
+
+**Host RAM is the tighter limit on a laptop.** COLMAP's
+`PatchMatchStereo.cache_size` and `StereoFusion.cache_size` are host
+RAM caches in GB, not VRAM. The runner sets both to 16 GB, which suits
+a 32 GB machine; lower them in `scripts/run_cuda.py` if you have less
+RAM or the system starts swapping. Fusion holds image, depth and
+normal maps for every view, about 0.1 GB per view at 2560×1920
+(estimated from map sizes), so 120 views want about 12 GB.
+
+If you do hit a GPU OOM (for example at higher resolution), lower
+`dense_max_image_size` in `PRESETS` in `scripts/run_cuda.py`
+(e.g. 2560 → 1920); depth maps at 1920 wide are already dense.
+3DGS training VRAM was not measured; if it runs out, pass
+`--data-factor 2` to `scripts/run_3dgs.py` (trains at half resolution).
+
+Driver: use a driver new enough for CUDA 13.4 (check the "CUDA
+Version" field in `nvidia-smi`; it must be ≥ 13.4). Developed with
+driver 620.70.06 (CUDA 13.5).
 No system CUDA toolkit install is needed — the env provides the
 runtimes + `nvcc`.
 
@@ -123,7 +152,8 @@ runtimes + `nvcc`.
   build. Check `colmap --version` (should mention CUDA) and
   `micromamba list colmap` (build string should contain `cuda`).
   Recreate the env from `environment.yml`; if the solver can't find
-  a `cuda_129` build, relax the glob in the file to `*cuda*`.
+  a `cuda_134` build, check `CONDA_OVERRIDE_CUDA` (above) or relax
+  the glob in the file to `*cuda*`.
 - **Unknown option `--FeatureExtraction.use_gpu`** — COLMAP renamed
   GPU flags across versions (`SiftExtraction.use_gpu` in ≤3.9,
   `FeatureExtraction.use_gpu` in 4.x). The runner probes
@@ -139,12 +169,18 @@ runtimes + `nvcc`.
   headless Blender still needs the NVIDIA driver, but no display.
 - **`torch.cuda.is_available()` is False** — wrong torch wheel or old
   driver. Reinstall from the CUDA 13 index:
-  `pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu132`
-  and check the driver supports CUDA 13.2 (`nvidia-smi`).
+  `pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu134`
+  and check the driver supports CUDA 13.4 (`nvidia-smi`).
 - **gsplat import hangs/fails compiling** — first import JIT-compiles
   CUDA kernels (minutes). It needs `nvcc` on PATH from the env
-  (`which nvcc`) and a host compiler; if it picks a system CUDA of a
-  different version, set `CUDA_HOME=$CONDA_PREFIX`.
+  (`which nvcc`) and a host compiler. `run_3dgs.py` sets
+  `CUDA_HOME=$CONDA_PREFIX` and adds `$CONDA_PREFIX/targets/x86_64-linux/include`
+  to `CPATH` (conda-forge's CUDA headers live there; without it the C++
+  wrappers fail with `cuda_runtime.h: No such file or directory`). Using
+  gsplat outside that script, export both yourself. `ModuleNotFoundError:
+  packaging` means the env predates `packaging` in `environment.yml`:
+  `micromamba install -n photogrammetry-demo-muse packaging`.
+  After a failed build, `rm -rf ~/.cache/torch_extensions/*/gsplat_cuda`.
 - **Mapper produces no reconstruction** — usually matching failed
   upstream. Try `--matching pairs`, or check that capture actually
   wrote `photos/cuda_*/poses.json` (known intrinsics come from it).
