@@ -33,21 +33,29 @@ dependencies:
   - opencv>=4.8
   - ffmpeg>=6
   # --- Optional 3D Gaussian Splatting path (scripts/run_3dgs.py) ---
-  # pytorch-gpu is conda-forge's metapackage that forces the CUDA build
-  # of PyTorch (plain `pytorch` may resolve to the CPU build if the
-  # solver cannot see your driver; if that ever happens, recreate with
-  # CONDA_OVERRIDE_CUDA=12.9 micromamba create -f environment.yml).
-  # Installing torch from conda-forge (not pip) keeps it ABI-compatible
-  # with the conda-forge COLMAP above.
-  - pytorch-gpu>=2.4
+  # PyTorch is installed with pip from the official CUDA 13.0 wheel
+  # index (see pip section below), per Damian's preference. The pip
+  # wheel bundles its own CUDA 13.0 runtime; it coexists with the
+  # conda-forge COLMAP CUDA 12.9 runtime above because they are
+  # separate processes/libraries -- the host driver just needs to be
+  # new enough for CUDA 13.0 (driver 580+; check nvidia-smi).
   # gsplat JIT-compiles its CUDA kernels on first import, so it needs
-  # nvcc + CUDA headers, which the PyTorch package alone does not ship.
-  # Pin the toolkit to the same CUDA 12.9 as the COLMAP build above.
-  - cuda-toolkit=12.9.*
+  # nvcc + CUDA headers matching torch's CUDA major version (13), which
+  # the PyTorch wheel alone does not ship. Hence cuda-toolkit 13.x.
+  - cuda-toolkit=13.*
   - pip
   - pip:
+      # Official PyTorch CUDA 13.0 wheels. If your driver supports
+      # CUDA 13.2+, you may switch cu130 -> cu132. Do not install torch
+      # from plain PyPI here: you would get whatever CUDA variant PyPI
+      # defaults to, not necessarily 13.x.
+      - --extra-index-url https://download.pytorch.org/whl/cu130
+      - torch
+      - torchvision
       # 3DGS rasterizer/trainer library. If this pip step ever breaks
       # env creation, delete the pip section: the PatchMatch pipeline
-      # (scripts/run_cuda.py) does not need it, and you can
-      # `pip install gsplat` later inside the activated env.
+      # (scripts/run_cuda.py) does not need it, and you can install
+      # torch/gsplat later inside the activated env with:
+      #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+      #   pip install gsplat
       - gsplat

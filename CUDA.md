@@ -50,17 +50,19 @@ Verified December 2026:
   without CUDA, so PatchMatch would fail. (Unofficial CUDA wheels
   exist, e.g. `pycolmap-cuda12`, but conda-forge keeps everything in
   one solver.)
-- **PyTorch from conda-forge** via the `pytorch-gpu` metapackage,
-  which forces the CUDA build. Plain `pytorch` can silently resolve
-  to the CPU build if the solver can't see your driver (conda-forge
-  uses a `__cuda` virtual package); if `torch.cuda.is_available()`
-  is ever False, recreate with
-  `CONDA_OVERRIDE_CUDA=12.9 micromamba create -f environment.yml`.
-  Conda-forge torch also shares `libstdc++` with conda-forge COLMAP,
-  avoiding ABI clashes that pip torch can cause.
+- **PyTorch via pip, CUDA 13.x** (Damian's preference): the env's pip
+  section installs `torch`/`torchvision` from the official
+  `https://download.pytorch.org/whl/cu130` index (switch to `cu132`
+  if your driver supports CUDA 13.2+). The wheel bundles its CUDA
+  13.0 runtime and coexists with COLMAP's conda-forge CUDA 12.9
+  runtime — separate processes, one host driver, which must be new
+  enough for CUDA 13.0 (driver 580+). Verify with
+  `python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"`
+  — expect a `+cu130` version, `13.0`, `True`.
 - **gsplat** (pip) JIT-compiles its CUDA kernels on first import, so
-  it needs `nvcc` + CUDA headers — hence `cuda-toolkit=12.9.*` in the
-  env. The PyTorch package alone does not ship a compiler.
+  it needs `nvcc` + CUDA headers matching torch's CUDA major version
+  — hence `cuda-toolkit=13.*` in the env. The PyTorch wheel alone
+  does not ship a compiler.
 - **Blender** has no conda-forge executable package; install it
   separately. `capture.py`/`flythrough.py` honour
   `BLENDER_DEVICE=gpu|optix|cuda` (the runner sets `gpu`, which tries
@@ -111,9 +113,10 @@ if you raise `--photos`/resolution further and hit OOM, lower
 `dense_max_image_size` in `PRESETS` in `scripts/run_cuda.py`
 (e.g. 2560 → 1920) — depth maps at 1920 wide are already dense.
 
-Driver: use a driver new enough for CUDA 12.9 (check the "CUDA
-Version" field in `nvidia-smi`; it must be ≥ 12.9). No system CUDA
-toolkit install is needed — the env provides runtime + `nvcc`.
+Driver: use a driver new enough for CUDA 13.0 (check the "CUDA
+Version" field in `nvidia-smi`; it must be ≥ 13.0, driver 580+).
+No system CUDA toolkit install is needed — the env provides the
+runtimes + `nvcc`.
 
 ## Troubleshooting
 
@@ -135,8 +138,10 @@ toolkit install is needed — the env provides runtime + `nvcc`.
   in the log. If absent, check Blender's Preferences → System →
   Cycles Render Devices (OptiX/CUDA) and that the driver is loaded;
   headless Blender still needs the NVIDIA driver, but no display.
-- **`torch.cuda.is_available()` is False** — CPU torch build; see
-  `CONDA_OVERRIDE_CUDA` above.
+- **`torch.cuda.is_available()` is False** — wrong torch wheel or old
+  driver. Reinstall from the CUDA 13 index:
+  `pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu130`
+  and check the driver supports CUDA 13.0 (`nvidia-smi`).
 - **gsplat import hangs/fails compiling** — first import JIT-compiles
   CUDA kernels (minutes). It needs `nvcc` on PATH from the env
   (`which nvcc`) and a host compiler; if it picks a system CUDA of a
