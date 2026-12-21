@@ -52,13 +52,12 @@ Verified December 2026:
   one solver.)
 - **PyTorch via pip, CUDA 13.x** (Damian's preference): the env's pip
   section installs `torch`/`torchvision` from the official
-  `https://download.pytorch.org/whl/cu130` index (switch to `cu132`
-  if your driver supports CUDA 13.2+). The wheel bundles its CUDA
+  `https://download.pytorch.org/whl/cu132` index. The wheel bundles its CUDA
   13.0 runtime and coexists with COLMAP's conda-forge CUDA 12.9
   runtime — separate processes, one host driver, which must be new
-  enough for CUDA 13.0 (driver 580+). Verify with
+  enough for CUDA 13.2 (driver 580+). Verify with
   `python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"`
-  — expect a `+cu130` version, `13.0`, `True`.
+  — expect a `+cu132` version, `13.2`, `True`.
 - **gsplat** (pip) JIT-compiles its CUDA kernels on first import, so
   it needs `nvcc` + CUDA headers matching torch's CUDA major version
   — hence `cuda-toolkit=13.*` in the env. The PyTorch wheel alone
@@ -113,7 +112,7 @@ if you raise `--photos`/resolution further and hit OOM, lower
 `dense_max_image_size` in `PRESETS` in `scripts/run_cuda.py`
 (e.g. 2560 → 1920) — depth maps at 1920 wide are already dense.
 
-Driver: use a driver new enough for CUDA 13.0 (check the "CUDA
+Driver: use a driver new enough for CUDA 13.2 (check the "CUDA
 Version" field in `nvidia-smi`; it must be ≥ 13.0, driver 580+).
 No system CUDA toolkit install is needed — the env provides the
 runtimes + `nvcc`.
@@ -140,8 +139,8 @@ runtimes + `nvcc`.
   headless Blender still needs the NVIDIA driver, but no display.
 - **`torch.cuda.is_available()` is False** — wrong torch wheel or old
   driver. Reinstall from the CUDA 13 index:
-  `pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu130`
-  and check the driver supports CUDA 13.0 (`nvidia-smi`).
+  `pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu132`
+  and check the driver supports CUDA 13.2 (`nvidia-smi`).
 - **gsplat import hangs/fails compiling** — first import JIT-compiles
   CUDA kernels (minutes). It needs `nvcc` on PATH from the env
   (`which nvcc`) and a host compiler; if it picks a system CUDA of a

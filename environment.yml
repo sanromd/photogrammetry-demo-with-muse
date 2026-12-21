@@ -33,29 +33,28 @@ dependencies:
   - opencv>=4.8
   - ffmpeg>=6
   # --- Optional 3D Gaussian Splatting path (scripts/run_3dgs.py) ---
-  # PyTorch is installed with pip from the official CUDA 13.0 wheel
+  # PyTorch is installed with pip from the official CUDA 13.2 wheel
   # index (see pip section below), per Damian's preference. The pip
-  # wheel bundles its own CUDA 13.0 runtime; it coexists with the
+  # wheel bundles its own CUDA 13.2 runtime; it coexists with the
   # conda-forge COLMAP CUDA 12.9 runtime above because they are
   # separate processes/libraries -- the host driver just needs to be
-  # new enough for CUDA 13.0 (driver 580+; check nvidia-smi).
+  # new enough for CUDA 13.2 (driver 580+; check nvidia-smi).
   # gsplat JIT-compiles its CUDA kernels on first import, so it needs
   # nvcc + CUDA headers matching torch's CUDA major version (13), which
   # the PyTorch wheel alone does not ship. Hence cuda-toolkit 13.x.
   - cuda-toolkit=13.*
   - pip
   - pip:
-      # Official PyTorch CUDA 13.0 wheels. If your driver supports
-      # CUDA 13.2+, you may switch cu130 -> cu132. Do not install torch
+      # Official PyTorch CUDA 13.2 wheels. Do not install torch
       # from plain PyPI here: you would get whatever CUDA variant PyPI
       # defaults to, not necessarily 13.x.
-      - --extra-index-url https://download.pytorch.org/whl/cu130
+      - --extra-index-url https://download.pytorch.org/whl/cu132
       - torch
       - torchvision
       # 3DGS rasterizer/trainer library. If this pip step ever breaks
       # env creation, delete the pip section: the PatchMatch pipeline
       # (scripts/run_cuda.py) does not need it, and you can install
       # torch/gsplat later inside the activated env with:
-      #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+      #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu132
       #   pip install gsplat
       - gsplat
