@@ -1,0 +1,12 @@
+{
+ "photos": 36,
+ "keypoints": 76166,
+ "keypoints_per_image": 2115.7,
+ "verified_pairs": 630,
+ "inlier_matches": 48759,
+ "registered": 31,
+ "points3d_sparse": 6515,
+ "mean_reprojection_error_px": 0.7173048427300694,
+ "mean_track_length": 2.9712970069071374,
+ "points3d_dense_planesweep": 25928
+}

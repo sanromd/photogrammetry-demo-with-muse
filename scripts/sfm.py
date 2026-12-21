@@ -1,0 +1,102 @@
+"""COLMAP SfM on a capture set. Usage: python sfm.py <photos_dir> <work_dir> [--dense]
+Writes stats.json and exports points.ply in work_dir."""
+import sys, os, json, shutil
+import pycolmap
+
+photos, work = sys.argv[1], sys.argv[2]
+dense = "--dense" in sys.argv
+os.makedirs(work, exist_ok=True)
+db = os.path.join(work, "database.db")
+if os.path.exists(db):
+    os.remove(db)
+
+# Known intrinsics: 43mm on 36mm sensor, 800x600 -> fx = 43/36*800
+reader = pycolmap.ImageReaderOptions()
+reader.camera_model = "PINHOLE"
+reader.camera_params = "955.6,955.6,400,300"
+extract_opts = pycolmap.FeatureExtractionOptions()
+extract_opts.max_image_size = 1600
+extract_opts.sift.peak_threshold = 0.003
+print("extracting SIFT...", flush=True)
+pycolmap.extract_features(db, photos, camera_mode=pycolmap.CameraMode.SINGLE,
+                          reader_options=reader, extraction_options=extract_opts,
+                          device=pycolmap.Device.cpu)
+
+database = pycolmap.Database.open(db)
+images = database.read_all_images()
+n_kp = sum(len(database.read_keypoints(im.image_id)) for im in images)
+print(f"images={len(images)} keypoints={n_kp}", flush=True)
+
+print("matching exhaustive...", flush=True)
+match_opts = pycolmap.FeatureMatchingOptions()
+match_opts.guided_matching = True
+pycolmap.match_exhaustive(db, matching_options=match_opts, device=pycolmap.Device.cpu)
+database = pycolmap.Database.open(db)
+n_matches = database.num_inlier_matches()
+n_pairs = database.num_verified_image_pairs()
+print(f"verified pairs={n_pairs} inlier matches={n_matches}", flush=True)
+
+sparse_dir = os.path.join(work, "sparse")
+os.makedirs(sparse_dir, exist_ok=True)
+print("incremental mapping...", flush=True)
+map_opts = pycolmap.IncrementalPipelineOptions()
+map_opts.ba_refine_focal_length = False
+map_opts.mapper.abs_pose_min_num_inliers = 15
+map_opts.mapper.abs_pose_min_inlier_ratio = 0.15
+map_opts.mapper.init_min_tri_angle = 8.0
+recs = pycolmap.incremental_mapping(db, photos, sparse_dir, options=map_opts)
+if not recs:
+    print("MAPPING FAILED: no reconstruction")
+    stats = {"photos": len(images), "keypoints": int(n_kp), "inlier_matches": int(n_matches),
+             "verified_pairs": int(n_pairs), "registered": 0, "points3d": 0}
+    json.dump(stats, open(os.path.join(work, "stats.json"), "w"), indent=1)
+    sys.exit(1)
+rec = max(recs.values(), key=lambda r: r.num_points3D())
+print(rec.summary())
+os.makedirs(os.path.join(work,"sparse_best"),exist_ok=True); rec.write(os.path.join(work, "sparse_best"))
+# export PLY (points + colors)
+rec.export_PLY(os.path.join(work, "points_sparse.ply"))
+stats = {
+    "photos": len(images), "keypoints": int(n_kp),
+    "keypoints_per_image": round(n_kp / len(images), 1),
+    "verified_pairs": int(n_pairs), "inlier_matches": int(n_matches),
+    "registered": rec.num_reg_images(), "points3d_sparse": rec.num_points3D(),
+    "mean_reprojection_error_px": rec.compute_mean_reprojection_error(),
+    "mean_track_length": rec.compute_mean_track_length(),
+}
+print(json.dumps(stats, indent=1))
+
+if dense:
+    print("dense: undistort...", flush=True)
+    dense_dir = os.path.join(work, "dense")
+    pycolmap.undistort_images(dense_dir, os.path.join(work, "sparse_best"), photos)
+    print("dense: patch match stereo (CPU)...", flush=True)
+    pm_opts = pycolmap.PatchMatchOptions()
+    pm_opts.max_image_size = 500
+    pm_opts.geom_consistency = True
+    try:
+        pycolmap.patch_match_stereo(dense_dir, options=pm_opts)
+        print("dense: stereo fusion...", flush=True)
+        fusion_opts = pycolmap.StereoFusionOptions()
+        fusion_opts.max_image_size = 500
+        pycolmap.stereo_fusion(os.path.join(work, "points_dense.ply"), dense_dir,
+                               options=fusion_opts)
+        # count points in ply header
+        with open(os.path.join(work, "points_dense.ply"), "rb") as f:
+            head = f.read(2048).decode("latin1")
+        for line in head.splitlines():
+            if line.startswith("element vertex"):
+                stats["points3d_dense"] = int(line.split()[-1])
+    except Exception as e:
+        stats["dense_error"] = str(e)
+        print("DENSE FAILED:", e)
+
+json.dump(stats, open(os.path.join(work, "stats.json"), "w"), indent=1)
+print("SFM DONE", work)
+
+# camera centers for alignment to ground truth
+centers = {}
+for im in rec.images.values():
+    if im.has_pose:
+        centers[im.name] = list(map(float, im.projection_center()))
+json.dump(centers, open(os.path.join(work, "camera_centers.json"), "w"), indent=1)

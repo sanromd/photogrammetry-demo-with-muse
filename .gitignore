@@ -1,0 +1,11 @@
+# Large intermediates (regenerable via scripts/)
+photos/
+frames/
+colmap/*/dense/
+colmap/*/database.db
+blender-dist/
+.venv/
+*.blend1
+capture.log
+# Keep: scripts/, results/ sample images, README, stats JSON, final video if small
+colmap/*/sparse/
