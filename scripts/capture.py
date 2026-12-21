@@ -15,10 +15,35 @@ mode = argv[7] if len(argv) > 7 else "orbit"  # orbit | hd
 head, bfly = S.build()
 os.makedirs(outdir, exist_ok=True)
 
+def setup_cycles_device(sc):
+    """BLENDER_DEVICE=cpu (default) | gpu | optix | cuda.
+    GPU modes enable all matching Cycles devices (RTX 4090: OPTIX preferred)."""
+    want = os.environ.get("BLENDER_DEVICE", "cpu").lower()
+    if want == "cpu":
+        sc.cycles.device = 'CPU'
+        return
+    prefs = bpy.context.preferences.addons['cycles'].preferences
+    for backend in (['OPTIX', 'CUDA'] if want in ("gpu", "optix") else ['CUDA']):
+        try:
+            prefs.compute_device_type = backend
+            prefs.get_devices()
+            enabled = [d for d in prefs.devices if d.type == backend]
+            if enabled:
+                for d in prefs.devices:
+                    d.use = d.type == backend
+                sc.cycles.device = 'GPU'
+                print(f"Cycles device: GPU ({backend}, "
+                      f"{[d.name for d in enabled]})", flush=True)
+                return
+        except Exception as e:
+            print(f"Cycles {backend} unavailable: {e}", flush=True)
+    print("WARNING: no GPU Cycles device found, falling back to CPU", flush=True)
+    sc.cycles.device = 'CPU'
+
 sc = bpy.context.scene
 sc.render.engine = 'CYCLES'
 sc.cycles.samples = samples
-sc.cycles.device = 'CPU'
+setup_cycles_device(sc)
 sc.cycles.use_denoising = (mode != "hd")
 if mode == "hd":  # denoiser costs ~15 s/photo at HD; 4 samples + patch MVS is fine
     sc.cycles.max_bounces = 3; sc.cycles.diffuse_bounces = 2

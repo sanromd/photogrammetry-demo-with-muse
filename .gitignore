@@ -9,3 +9,7 @@ blender-dist/
 capture.log
 # Keep: scripts/, results/ sample images, README, stats JSON, final video if small
 colmap/*/sparse/
+frames_*/
+colmap/*_3dgs_dataset/
+output/3dgs_*/
+gsplat/

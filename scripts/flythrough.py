@@ -16,26 +16,32 @@ still_t = float(argv[11]) if len(argv) > 11 else 0.0  # for 1-frame stills
 
 bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete()
 
-# --- read binary PLY ---
+# --- read binary PLY (3 float32 + 3 uchar per vertex; numpy so that
+# multi-million-point CUDA clouds load in seconds, not minutes) ---
+import numpy as np
 with open(ply_path, "rb") as f:
     header = b""
     while b"end_header" not in header:
         header += f.readline()
     n = int([l for l in header.decode("latin1").splitlines()
              if l.startswith("element vertex")][0].split()[-1])
-    raw = f.read(n * 15)  # 3 float32 + 3 uchar
-verts, cols = [], []
-for i in range(n):
-    x, y, z = struct.unpack_from("<fff", raw, i*15)
-    r, g, b = raw[i*15+12], raw[i*15+13], raw[i*15+14]
-    verts.append((x, y, z)); cols.append(((r/255)**2.2, (g/255)**2.2, (b/255)**2.2, 1.0))  # PLY colours are sRGB; attribute is linear
+    raw = f.read(n * 15)
+dt = np.dtype([("x", "<f4"), ("y", "<f4"), ("z", "<f4"),
+               ("r", "u1"), ("g", "u1"), ("b", "u1")])
+data = np.frombuffer(raw, dtype=dt, count=n)
+verts = np.stack([data["x"], data["y"], data["z"]], 1)
+# PLY colours are sRGB; the colour attribute is linear
+cols = np.empty((n, 4), dtype=np.float32)
+cols[:, :3] = (np.stack([data["r"], data["g"], data["b"]], 1)
+               .astype(np.float32) / 255.0) ** 2.2
+cols[:, 3] = 1.0
 print(f"points: {n}")
 
 mesh = bpy.data.meshes.new("cloud")
-mesh.from_pydata(verts, [], [])
+mesh.vertices.add(n)
+mesh.vertices.foreach_set("co", verts.ravel())
 attr = mesh.color_attributes.new(name="Col", type='FLOAT_COLOR', domain='POINT')
-for i, c in enumerate(cols):
-    attr.data[i].color = c
+attr.data.foreach_set("color", cols.ravel())
 obj = bpy.data.objects.new("PointCloud", mesh)
 bpy.context.scene.collection.objects.link(obj)
 
@@ -69,7 +75,29 @@ bg.inputs[0].default_value = (0.008, 0.01, 0.03, 1); bg.inputs[1].default_value 
 
 sc = bpy.context.scene
 sc.render.engine = 'CYCLES'; sc.cycles.samples = samples
-sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False  # points: denoiser smears them
+# BLENDER_DEVICE=gpu|optix|cuda renders on the GPU (see capture.py); default CPU
+_want = os.environ.get("BLENDER_DEVICE", "cpu").lower()
+sc.cycles.device = 'CPU'
+if _want != "cpu":
+    _prefs = bpy.context.preferences.addons['cycles'].preferences
+    for _backend in (['OPTIX', 'CUDA'] if _want in ("gpu", "optix") else ['CUDA']):
+        try:
+            _prefs.compute_device_type = _backend
+            _prefs.get_devices()
+            _enabled = [d for d in _prefs.devices if d.type == _backend]
+            if _enabled:
+                for d in _prefs.devices:
+                    d.use = d.type == _backend
+                sc.cycles.device = 'GPU'
+                print(f"Cycles device: GPU ({_backend}, "
+                      f"{[d.name for d in _enabled]})", flush=True)
+                break
+        except Exception as e:
+            print(f"Cycles {_backend} unavailable: {e}", flush=True)
+    if sc.cycles.device != 'GPU':
+        print("WARNING: no GPU Cycles device found, falling back to CPU",
+              flush=True)
+sc.cycles.use_denoising = False  # points: denoiser smears them
 sc.render.resolution_x = W; sc.render.resolution_y = H
 sc.render.resolution_percentage = 100
 sc.render.image_settings.file_format = 'PNG'

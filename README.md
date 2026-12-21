@@ -183,3 +183,24 @@ the bottleneck, not photo count. Mullins' tens of millions of *clean*
 points come from Metashape-grade MVS on a GPU. Next lever would be a
 better MVS (colour+gradient cost, geometric-consistency fusion) or
 COLMAP PatchMatch on a GPU machine.
+
+## Run it on your RTX 4090 (CUDA + micromamba)
+
+Damian has a 4090 and uses micromamba, so there is now a GPU version:
+conda-forge CUDA builds of COLMAP/pycolmap, GPU SIFT + matching, real
+COLMAP PatchMatch dense stereo with geometric consistency (the stage
+that was quality-limiting on CPU), Cycles GPU capture/render, and an
+optional PyTorch + gsplat 3D Gaussian Splatting path for comparison
+(continuous/photoreal vs the discrete-point Mullins look).
+
+```bash
+micromamba create -f environment.yml
+micromamba activate photogrammetry-demo
+python scripts/run_cuda.py --quality ultra   # 120 photos, 2560x1920
+python scripts/run_3dgs.py --quality ultra --gsplat-dir ./gsplat
+```
+
+Full guide, expected gains, and troubleshooting: [CUDA.md](CUDA.md).
+New files: `environment.yml`, `scripts/run_cuda.py`,
+`scripts/run_3dgs.py`; `capture.py`/`flythrough.py` gained
+`BLENDER_DEVICE=gpu` support (CPU remains the default).

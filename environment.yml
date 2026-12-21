@@ -1,0 +1,53 @@
+# Photogrammetry demo — CUDA environment (RTX 4090 / any NVIDIA GPU, linux-64)
+#
+#   micromamba create -f environment.yml
+#   micromamba activate photogrammetry-demo
+#
+# Notes
+# -----
+# * conda-forge ships CUDA builds of COLMAP and pycolmap for linux-64
+#   (build strings like "cuda_129..." / "cuda_134..."). The build-string
+#   glob below forces the CUDA 12.9 variant: it supports Ada (RTX 4090,
+#   sm_89) and needs a less bleeding-edge driver than the CUDA 13.x
+#   variants. Only the NVIDIA *driver* is required on the host; the CUDA
+#   runtime is bundled by conda-forge. If the solver cannot find a
+#   cuda_129 build for your platform, relax the glob to "*cuda*".
+# * Do NOT replace pycolmap with the PyPI wheel: the official PyPI wheels
+#   are built without CUDA support (CPU only), so PatchMatch stereo would
+#   fail. The conda-forge pycolmap below is the CUDA build.
+# * Blender is NOT in conda-forge (no `blender` executable package), so it
+#   is deliberately not listed here. Install Blender 4.2 LTS or newer
+#   separately (https://www.blender.org/download/) and either put
+#   `blender` on PATH or pass --blender /path/to/blender to run_cuda.py.
+name: photogrammetry-demo
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  # CUDA builds, pinned to the 4.2 series used to develop this demo.
+  - colmap=4.2.*=cuda_129*
+  - pycolmap=4.2.*=cuda_129*
+  - numpy>=1.26,<3
+  - scipy>=1.11
+  - pillow>=10
+  - opencv>=4.8
+  - ffmpeg>=6
+  # --- Optional 3D Gaussian Splatting path (scripts/run_3dgs.py) ---
+  # pytorch-gpu is conda-forge's metapackage that forces the CUDA build
+  # of PyTorch (plain `pytorch` may resolve to the CPU build if the
+  # solver cannot see your driver; if that ever happens, recreate with
+  # CONDA_OVERRIDE_CUDA=12.9 micromamba create -f environment.yml).
+  # Installing torch from conda-forge (not pip) keeps it ABI-compatible
+  # with the conda-forge COLMAP above.
+  - pytorch-gpu>=2.4
+  # gsplat JIT-compiles its CUDA kernels on first import, so it needs
+  # nvcc + CUDA headers, which the PyTorch package alone does not ship.
+  # Pin the toolkit to the same CUDA 12.9 as the COLMAP build above.
+  - cuda-toolkit=12.9.*
+  - pip
+  - pip:
+      # 3DGS rasterizer/trainer library. If this pip step ever breaks
+      # env creation, delete the pip section: the PatchMatch pipeline
+      # (scripts/run_cuda.py) does not need it, and you can
+      # `pip install gsplat` later inside the activated env.
+      - gsplat
