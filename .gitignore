@@ -13,3 +13,10 @@ frames_*/
 colmap/*_3dgs_dataset/
 output/3dgs_*/
 gsplat/
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+# Local micromamba env prefix (if created inside the project)
+.micromamba/
